@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Conversor BCV vs Real vs Euro (Petit)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <style>
+    :root { color-scheme: light dark; }
+    *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Arial,sans-serif;line-height:1.5}
+    .wrap{max-width:980px;margin:0 auto;padding:24px 16px}
+    .grid{display:grid;gap:12px}
+    .card{border:1px solid #ddd;border-radius:14px;padding:16px;background:rgba(0,0,0,.02)}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+    label{font-size:.9rem;opacity:.9}
+    input,select,button{padding:10px 12px;border-radius:12px;border:1px solid #ccc;background:#fff}
+    button{cursor:pointer;font-weight:600}
+    .pill{display:inline-block;padding:4px 10px;border-radius:999px;border:1px solid #ddd;font-size:.8rem;opacity:.9}
+    .muted{opacity:.75}
+    .kpi{font-size:1.1rem;font-weight:700}
+    .mono{font-variant-numeric:tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;}
+    .title{font-size:clamp(1.2rem,3vw,1.8rem);font-weight:800;margin:0 0 8px}
+    .btn{background:#111;color:#fff;border-color:#111}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    .right{text-align:right}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1 class="title">Conversor BCV · Dólar Real (USDT P2P) · Euro BCV</h1>
+    <div class="grid" style="grid-template-columns: 1fr;">
+
+      <!-- Tasas -->
+      <div class="card">
+        <div class="row">
+          <div style="flex:1 1 160px">
+            <label>Tasa BCV (USD) · Bs/$</label>
+            <input id="rateBcvUsd" type="number" step="0.01" placeholder="Ej: 175.65">
+          </div>
+          <div style="flex:1 1 160px">
+            <label>Dólar Real (USDT P2P compra) · Bs/$</label>
+            <input id="rateRealUsd" type="number" step="0.01" placeholder="Ej: 284.10">
+          </div>
+          <div style="flex:1 1 160px">
+            <label>Tasa BCV (Euro) · Bs/€</label>
+            <input id="rateEur" type="number" step="0.01" placeholder="Ej: 205.39">
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:8px">
+          <div style="flex:1 1 260px">
+            <label class="muted">Endpoint opcional para “Actualizar tasas” (JSON con { bcv, real, eur, timestamp })</label>
+            <input id="endpoint" type="url" placeholder="https://tu-dominio.com/rates">
+          </div>
+          <button id="btnFetch" class="btn">Actualizar tasas</button>
+          <span id="stamp" class="pill">—</span>
+        </div>
+      </div>
+
+      <!-- Conversor -->
+      <div class="card">
+        <div class="row">
+          <div style="flex:1 1 160px">
+            <label>Monto</label>
+            <input id="amount" type="number" step="0.01" placeholder="Ej: 54000">
+          </div>
+          <div>
+            <label>Moneda de entrada</label>
+            <select id="mode">
+              <option value="BS">Bolívares</option>
+              <option value="USD">Dólares</option>
+              <option value="EUR">Euros</option>
+            </select>
+          </div>
+          <button id="btnCalc" class="btn">Calcular</button>
+        </div>
+
+        <div id="warn" class="muted" style="margin-top:8px"></div>
+      </div>
+
+      <!-- Resultados -->
+      <div class="card">
+        <div class="row">
+          <div style="flex:1 1 220px">
+            <div class="muted">Bs al BCV</div>
+            <div id="outBsBcv" class="kpi mono">—</div>
+          </div>
+          <div style="flex:1 1 220px">
+            <div class="muted">USD (a tasa BCV)</div>
+            <div id="outUsdBcv" class="kpi mono">—</div>
+          </div>
+          <div style="flex:1 1 220px">
+            <div class="muted">USD reales (USDT P2P)</div>
+            <div id="outUsdReal" class="kpi mono">—</div>
+          </div>
+          <div style="flex:1 1 220px">
+            <div class="muted">EUR (a tasa BCV)</div>
+            <div id="outEurBcv" class="kpi mono">—</div>
+          </div>
+        </div>
+
+        <hr style="margin:16px 0;opacity:.2">
+
+        <div class="grid" style="grid-template-columns: repeat(2,minmax(180px,1fr));">
+          <div>
+            <div class="muted">Spread Real vs BCV (USD)</div>
+            <div id="outSpread" class="kpi mono">—</div>
+          </div>
+          <div>
+            <div class="muted">Para igualar USD reales, cobrar (si cobras a BCV)</div>
+            <div id="outUsdToCharge" class="kpi mono">—</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmtBs  = n => isFinite(n) ? new Intl.NumberFormat('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2}).format(n) + ' Bs' : '—';
+const fmtUsd = n => isFinite(n) ? Math.round(n).toString() + ' $' : '—';
+const fmtEur = n => isFinite(n) ? Math.round(n).toString() + ' €' : '—';
+const fmtPct = n => isFinite(n) ? (Math.round(n*10)/10).toString() + ' %' : '—';
+
+function getRates(){
+  const bcv = parseFloat($('rateBcvUsd').value);
+  const real= parseFloat($('rateRealUsd').value);
+  const eur = parseFloat($('rateEur').value);
+  return { bcv, real, eur };
+}
+
+function calc(){
+  const amount = parseFloat($('amount').value);
+  const mode   = $('mode').value;
+  const {bcv, real, eur} = getRates();
+
+  $('warn').textContent = '';
+
+  if(!isFinite(amount) || amount<=0 || !isFinite(bcv) || !isFinite(real) || !isFinite(eur)){
+    $('warn').textContent = 'Completa monto y las tres tasas.';
+    renderEmpty();
+    return;
+  }
+
+  // spread Real vs BCV
+  const spreadPct = ((real / bcv) - 1) * 100;
+
+  let Bs_from_input, Usd_bcv, Usd_real, Eur_bcv, Bs_bcv, Usd_to_charge;
+
+  if (mode === 'USD'){
+    // Entrada USD → convertir
+    Bs_bcv   = amount * bcv;                 // Bs al BCV por ese USD
+    Usd_bcv  = amount;                       // USD a BCV (es el mismo monto)
+    Usd_real = Bs_bcv / real;                // cuántos USD reales obtengo con esos Bs
+    Eur_bcv  = Bs_bcv / eur;                 // euros oficiales equivalentes
+    Usd_to_charge = amount * (real / bcv);   // para igualar USD reales cobrando a BCV
+  }
+  else if (mode === 'BS'){
+    // Entrada Bs → convertir
+    Bs_bcv   = amount;                       // ya son Bs
+    Usd_bcv  = amount / bcv;                 // USD a tasa BCV
+    Usd_real = amount / real;                // USD reales equivalentes
+    Eur_bcv  = amount / eur;                 // euros oficiales equivalentes
+    Usd_to_charge = Usd_real * (real / bcv); // = amount / bcv (mantenemos la fórmula homogénea)
+  }
+  else { // EUR
+    // Entrada EUR → primero pasar a Bs por euro BCV
+    const bs = amount * eur;
+    Bs_bcv   = bs;
+    Usd_bcv  = bs / bcv;
+    Usd_real = bs / real;
+    Eur_bcv  = amount;                       // ya viene en EUR
+    Usd_to_charge = Usd_real * (real / bcv); // igualación si cobras a BCV
+  }
+
+  // Salida con reglas de redondeo
+  $('outBsBcv').textContent   = fmtBs(Bs_bcv);
+  $('outUsdBcv').textContent  = fmtUsd(Usd_bcv);
+  $('outUsdReal').textContent = fmtUsd(Usd_real);
+  $('outEurBcv').textContent  = fmtEur(Eur_bcv);
+  $('outSpread').textContent  = fmtPct(spreadPct);
+  $('outUsdToCharge').textContent = fmtUsd(Usd_to_charge);
+}
+
+function renderEmpty(){
+  ['outBsBcv','outUsdBcv','outUsdReal','outEurBcv','outSpread','outUsdToCharge'].forEach(id=>{
+    $(id).textContent = '—';
+  });
+}
+
+$('btnCalc').addEventListener('click', calc);
+
+// Fetch opcional de tasas (tu endpoint)
+$('btnFetch').addEventListener('click', async ()=>{
+  const url = $('endpoint').value.trim();
+  if(!url){ $('warn').textContent = 'Coloca un endpoint válido o ingresa las tasas manualmente.'; return; }
+  $('btnFetch').disabled = true;
+  $('warn').textContent = 'Actualizando tasas…';
+  try{
+    const r = await fetch(url, {cache:'no-store'});
+    const j = await r.json(); // { bcv, real, eur, timestamp }
+    if(isFinite(j.bcv))  $('rateBcvUsd').value = j.bcv;
+    if(isFinite(j.real)) $('rateRealUsd').value= j.real;
+    if(isFinite(j.eur))  $('rateEur').value   = j.eur;
+    $('stamp').textContent = j.timestamp ? j.timestamp : 'Tasas actualizadas';
+    $('warn').textContent = '';
+  }catch(e){
+    $('warn').textContent = 'No pude traer las tasas (CORS/fuente). Ingresa manualmente o usa un Worker.';
+  }finally{
+    $('btnFetch').disabled = false;
+  }
+});
+</script>
+</body>
+</html>
